@@ -1,0 +1,602 @@
+CREATE DATABASE projet_gestion_commandes;
+USE projet_gestion_commandes;
+-- __________________________________________________________________________________________________________________________________________
+--  ❌ table admine
+CREATE TABLE admins (
+    id_admin INT AUTO_INCREMENT PRIMARY KEY,
+    email VARCHAR(100) UNIQUE NOT NULL,
+    password VARCHAR(255) NOT NULL
+);
+-- insertion d'une admine
+INSERT INTO admins (email, password) VALUES
+('imane@imane.com', '$2y$10$g9jKLhvchCQMFER3Kj0F4umWPze8vQKtP5EtsRcT3jt1BfchXgspm');
+
+-- $hash = password_hash("12345678", PASSWORD_DEFAULT);
+
+
+
+--_________________________________________________________________________________________________________________________________________
+-- ❌  table clients  
+
+CREATE TABLE clients (
+    id_client INT AUTO_INCREMENT PRIMARY KEY,
+    nom VARCHAR(50) NOT NULL,
+    prenom VARCHAR(50) NOT NULL,
+    email VARCHAR(100) UNIQUE NOT NULL,
+    telephone VARCHAR(20),
+    ville VARCHAR(50),
+    date_creation DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- procedure pour ajouter client en considération que email contient @ et numero de tel start par 06 ou 07
+
+DELIMITER //
+
+CREATE PROCEDURE ps_add_client(
+    IN p_nom VARCHAR(100),
+    IN p_prenom VARCHAR(100),
+    IN p_email VARCHAR(150),
+    IN p_tel VARCHAR(20),
+    IN p_ville VARCHAR(100)
+)
+BEGIN
+    --  vérifier email
+    IF p_email NOT LIKE '%@%' THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Email invalide : il faut utilisé @';
+    END IF;
+
+    -- vérifier téléphone
+    IF p_tel NOT LIKE '07%' AND p_tel NOT LIKE '06%' THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Téléphone invalide : le numéro de telephon est il faut contient 06 ou 07 ou début';
+    END IF;
+
+    INSERT INTO clients (nom, prenom, email, telephone, ville)
+    VALUES (p_nom, p_prenom, p_email, p_tel, p_ville);
+
+END;
+//
+DELIMITER ;
+
+
+-- PROCEDURE POUR DELETE CLIENT
+
+DELIMITER //
+
+CREATE PROCEDURE ps_delete_client(IN p_id INT)
+BEGIN
+    DECLARE nb INT;
+
+    SELECT COUNT(*) INTO nb
+    FROM clients
+    WHERE id_client = p_id;
+
+    IF nb = 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Client introuvable';
+    END IF;
+
+
+    DELETE FROM clients
+    WHERE id_client = p_id;
+
+END;
+//
+DELIMITER ;
+
+
+CALL ps_delete_client(100);
+
+
+
+
+-- procedure pour update client
+
+
+drop procedure if exists ps_update_client;
+DELIMITER //
+
+CREATE PROCEDURE ps_update_client(
+    IN p_id INT,
+    IN p_nom VARCHAR(100),
+    IN p_prenom VARCHAR(100),
+    IN p_email VARCHAR(150),
+	IN p_telephone VARCHAR(150),
+	IN p_ville VARCHAR(150)
+)
+BEGIN
+    DECLARE nb INT;
+
+    -- vérifier existence client
+    SELECT COUNT(*) INTO nb
+    FROM clients
+    WHERE id_client = p_id;
+
+    IF nb = 0 THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Client introuvable';
+    END IF;
+
+    -- vérifier email
+    IF p_email NOT LIKE '%@%' THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Email invalide';
+    END IF;
+
+    -- update
+    UPDATE clients
+    SET nom = p_nom,
+        prenom = p_prenom,
+        email = p_email,
+        telephone = p_telephone,
+        ville = p_ville
+    WHERE id_client = p_id;
+
+END;
+//
+DELIMITER ;
+call ps_update_client(13,'slimani','samir','samir1234@gmail.com','0620306598','sidi slimane');
+-- ______________________________________________________________________________________________________________________________________________
+--  ❌ table articles
+
+
+CREATE TABLE articles (
+    id_article INT AUTO_INCREMENT PRIMARY KEY,
+    reference VARCHAR(50) UNIQUE NOT NULL,
+    nom VARCHAR(100) NOT NULL,
+    categorie VARCHAR(50),
+    prix DECIMAL(10,2) NOT NULL,
+    stock INT DEFAULT 0
+);
+
+ALTER TABLE articles ADD image VARCHAR(255);
+
+-- procedure pour add articles 
+DELIMITER //
+
+CREATE PROCEDURE ajouter_article(
+    IN p_nom VARCHAR(255),
+    IN p_categorie VARCHAR(50),
+    IN p_prix DECIMAL(10,2),
+    IN p_stock INT,
+    IN p_image VARCHAR(255)
+)
+BEGIN
+    INSERT INTO articles (nom, categorie, prix, stock, image)
+    VALUES (p_nom, p_categorie, p_prix, p_stock, p_image);
+END //
+
+DELIMITER ;
+
+-- had table pour enregistrer les articles supprimer :
+CREATE TABLE articles_supprimes (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    id_article INT,
+    nom VARCHAR(255),
+    categorie VARCHAR(50),
+    prix DECIMAL(10,2),
+    stock INT,
+    image VARCHAR(255),
+    date_suppr DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+select * from articles_supprimes;
+
+
+-- le trigger pour stocke les articles supprimer dans procedure au dessos
+
+
+ DELIMITER //
+
+CREATE TRIGGER trg_articles_delete
+AFTER DELETE ON articles
+FOR EACH ROW
+BEGIN
+    INSERT INTO articles_supprimes(id_article, nom, categorie, prix, stock, image, date_suppr)
+    VALUES(OLD.id_article, OLD.nom, OLD.categorie, OLD.prix, OLD.stock, OLD.image, NOW());
+END //
+
+DELIMITER ;
+
+
+-- une procedure pour update avec exeptions:
+
+
+DELIMITER //
+
+CREATE PROCEDURE modifier_article(
+    IN p_id INT,
+    IN p_nom VARCHAR(255),
+    IN p_categorie VARCHAR(50),
+    IN p_prix DECIMAL(10,2),
+    IN p_stock INT,
+    IN p_image VARCHAR(255)
+)
+BEGIN
+    -- Gestion des erreurs
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Erreur lors de la modification de l''article';
+    END;
+
+    -- Vérification du prix
+    IF p_prix <= 0 THEN
+        SIGNAL SQLSTATE '45000';
+    END IF;
+
+    -- Vérification du stock
+    IF p_stock < 0 THEN
+        SIGNAL SQLSTATE '45000';
+    END IF;
+
+    -- Vérifier si l'article existe
+    IF NOT EXISTS (SELECT 1 FROM articles WHERE id_article = p_id) THEN
+        SIGNAL SQLSTATE '45000';
+    END IF;
+
+    START TRANSACTION;
+
+    -- Mise à jour de l'article
+    UPDATE articles
+    SET nom = p_nom,
+        categorie = p_categorie,
+        prix = p_prix,
+        stock = p_stock,
+        image = p_image
+    WHERE id_article = p_id;
+
+    COMMIT;
+END //
+
+DELIMITER ;
+
+call modifier_article(70,'Souris USB','PC',800,60,'Souris USB.png');
+-- update wahed article li id dyalo makaynch raytl3 err '45000'
+-- ______________________________________________________________________________________________________________________________________________
+--  table commandes
+
+CREATE TABLE commandes (
+    id_commande INT AUTO_INCREMENT PRIMARY KEY,
+    id_client INT NOT NULL,
+    date_commande DATETIME DEFAULT CURRENT_TIMESTAMP,
+    statut ENUM('en attente','en cours','livrée') DEFAULT 'en attente',
+    total DECIMAL(10,2) DEFAULT 0,
+
+    CONSTRAINT fk_commande_client
+    FOREIGN KEY (id_client) REFERENCES clients(id_client)
+    ON DELETE CASCADE
+);
+
+-- add commandes
+
+DELIMITER $$
+
+CREATE PROCEDURE sp_add_commande(
+    IN p_id_client INT,
+    IN p_statut VARCHAR(20)
+)
+BEGIN
+    DECLARE v_id_commande INT;
+
+    -- exception
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Erreur création commande';
+    END;
+
+    START TRANSACTION;
+
+    INSERT INTO commandes(id_client, statut)
+    VALUES (p_id_client, p_statut);
+
+    SET v_id_commande = LAST_INSERT_ID();
+
+    COMMIT;
+
+    SELECT v_id_commande AS id_commande;
+END$$
+DELIMITER ;
+
+-- ajouter article a la commande et recuperation de prix 
+
+DELIMITER //
+
+CREATE PROCEDURE sp_add_commande_detail(
+    IN p_id_commande INT,
+    IN p_id_article INT,
+    IN p_quantite INT
+)
+BEGIN
+    DECLARE v_prix DECIMAL(10,2);
+
+    SELECT prix INTO v_prix
+    FROM articles
+    WHERE id_article = p_id_article;
+
+    INSERT INTO commande_details(
+        id_commande, id_article, quantite, prix
+    )
+    VALUES(
+        p_id_commande, p_id_article, p_quantite, v_prix
+    );
+END //
+
+DELIMITER ;
+
+
+-- trigger check stock before_insert
+DELIMITER //
+
+CREATE TRIGGER trg_check_stock_before_insert
+BEFORE INSERT ON commande_details
+FOR EACH ROW
+BEGIN
+    DECLARE v_stock INT;
+
+    SELECT stock INTO v_stock
+    FROM articles
+    WHERE id_article = NEW.id_article;
+
+    IF NEW.quantite > v_stock THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Stock insuffisant';
+    END IF;
+END //
+
+DELIMITER ;
+
+
+-- procedure qui modifier detail dans page edit commande 
+
+
+DELIMITER //
+
+CREATE PROCEDURE sp_commande_update_detail(
+    IN p_id_detail INT,
+    IN p_quantite INT
+)
+BEGIN
+    UPDATE commande_details
+    SET quantite = p_quantite
+    WHERE id_detail = p_id_detail;
+END //
+
+DELIMITER ;
+
+-- delete detail mn table des article qui se trouve dans page edit commande
+
+
+DELIMITER //
+
+CREATE PROCEDURE sp_commande_delete_detail(
+    IN p_id_detail INT
+)
+BEGIN
+    DELETE FROM commande_details
+    WHERE id_detail = p_id_detail;
+END //
+
+DELIMITER ;
+
+
+-- ______________________________________________________________________________________________________________________________________________
+--  table commande_details
+
+
+CREATE TABLE commande_details (
+    id_detail INT AUTO_INCREMENT PRIMARY KEY,
+    id_commande INT NOT NULL,
+    id_article INT NOT NULL,
+    quantite INT NOT NULL,
+    prix DECIMAL(10,2) NOT NULL,
+
+    CONSTRAINT fk_detail_commande
+    FOREIGN KEY (id_commande) REFERENCES commandes(id_commande)
+    ON DELETE CASCADE,
+
+    CONSTRAINT fk_detail_article
+    FOREIGN KEY (id_article) REFERENCES articles(id_article)
+);
+ 
+-- trigger pour regler le stock et le total apres la commande 
+
+
+DELIMITER //
+
+CREATE TRIGGER trg_detail_ai
+AFTER INSERT ON commande_details
+FOR EACH ROW
+BEGIN
+    UPDATE commandes
+    SET total = total + (NEW.quantite * NEW.prix)
+    WHERE id_commande = NEW.id_commande;
+
+    UPDATE articles
+    SET stock = stock - NEW.quantite
+    WHERE id_article = NEW.id_article;
+END //
+
+CREATE TRIGGER trg_detail_au
+AFTER UPDATE ON commande_details
+FOR EACH ROW
+BEGIN
+    UPDATE commandes
+    SET total = total - (OLD.quantite * OLD.prix)
+                 + (NEW.quantite * NEW.prix)
+    WHERE id_commande = NEW.id_commande;
+
+    UPDATE articles
+    SET stock = stock + OLD.quantite - NEW.quantite
+    WHERE id_article = NEW.id_article;
+END //
+
+CREATE TRIGGER trg_detail_ad
+AFTER DELETE ON commande_details
+FOR EACH ROW
+BEGIN
+    UPDATE commandes
+    SET total = total - (OLD.quantite * OLD.prix)
+    WHERE id_commande = OLD.id_commande;
+
+    UPDATE articles
+    SET stock = stock + OLD.quantite
+    WHERE id_article = OLD.id_article;
+END //
+
+DELIMITER ;
+
+
+
+-- ______________________________________________________________________________________________________________________________________________
+--  table facture
+
+CREATE TABLE factures (
+    id_facture INT AUTO_INCREMENT PRIMARY KEY,
+    id_commande INT UNIQUE,
+    date_facture DATETIME DEFAULT CURRENT_TIMESTAMP,
+    montant DECIMAL(10,2),
+
+    CONSTRAINT fk_facture_commande
+    FOREIGN KEY (id_commande) REFERENCES commandes(id_commande)
+);
+
+
+-- genere facture
+DELIMITER $$
+
+CREATE PROCEDURE sp_generate_facture(IN p_id_commande INT)
+BEGIN
+    DECLARE v_total DECIMAL(10,2);
+
+    
+    DECLARE EXIT HANDLER FOR SQLEXCEPTION
+    BEGIN
+        ROLLBACK;
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Erreur lors de la génération de la facture';
+    END;
+
+    START TRANSACTION;
+
+    
+    IF EXISTS (
+        SELECT 1 FROM factures WHERE id_commande = p_id_commande
+    ) THEN
+        SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Facture déjà générée pour cette commande';
+    END IF;
+
+
+    SET v_total = fn_total_commande(p_id_commande);
+
+   
+    INSERT INTO factures (id_commande, montant)
+    VALUES (p_id_commande, v_total);
+
+    COMMIT;
+END$$
+
+DELIMITER ;
+
+
+-- genre total des cmds
+
+DELIMITER $$
+
+CREATE FUNCTION fn_total_commande(p_id_commande INT)
+RETURNS DECIMAL(10,2)
+DETERMINISTIC
+BEGIN
+    DECLARE v_total DECIMAL(10,2);
+
+    SELECT IFNULL(SUM(quantite * prix), 0)
+    INTO v_total
+    FROM commande_details
+    WHERE id_commande = p_id_commande;
+
+    RETURN v_total;
+END$$
+
+DELIMITER ;
+SELECT fn_total_commande(3);
+CALL sp_generate_facture(3);
+-- ______________________________________________________________________________________________________________________________________________
+
+--                                             utilise dans page historique:
+
+-- function pour total commandes et moyen panier:
+DELIMITER //
+
+CREATE FUNCTION fn_total_commandes() RETURNS INT
+DETERMINISTIC
+READS SQL DATA
+BEGIN
+    DECLARE total INT;
+    SELECT COUNT(*) INTO total FROM commandes;
+    RETURN total;
+END //
+
+CREATE FUNCTION fn_moyenne_panier() RETURNS DECIMAL(10,2)
+DETERMINISTIC
+READS SQL DATA
+BEGIN
+    DECLARE avg_total DECIMAL(10,2);
+    SELECT AVG(total) INTO avg_total FROM commandes;
+    RETURN avg_total;
+END //
+
+DELIMITER ;
+select fn_total_commandes();
+select fn_moyenne_panier();
+
+
+-- tables pour stocke les articles qui ont un stock <5
+
+CREATE TABLE IF NOT EXISTS alerte_stock (
+    id_alerte INT AUTO_INCREMENT PRIMARY KEY,
+    id_article INT,
+    nom VARCHAR(255),
+    stock INT,
+    date_alerte DATETIME
+);
+-- la procedure  qui utlise le cursur pour dor 3lihom wahed b wahed 
+
+DELIMITER //
+
+CREATE PROCEDURE sp_alert_stock()
+BEGIN
+    DECLARE done INT DEFAULT 0;
+    DECLARE v_id INT;
+    DECLARE v_nom VARCHAR(255);
+    DECLARE v_stock INT;
+
+    -- Cursor : articles stock <= 5
+    DECLARE cur CURSOR FOR
+        SELECT id_article, nom, stock
+        FROM articles
+        WHERE stock <= 5;
+
+    DECLARE CONTINUE HANDLER FOR NOT FOUND SET done = 1;
+
+    OPEN cur;
+
+    read_loop: LOOP
+        FETCH cur INTO v_id, v_nom, v_stock;
+        IF done = 1 THEN
+            LEAVE read_loop;
+        END IF;
+
+        -- Insert f table alerte_stock
+        INSERT INTO alerte_stock (id_article, nom, stock, date_alerte)
+        VALUES (v_id, v_nom, v_stock, NOW());
+
+    END LOOP;
+
+    CLOSE cur;
+END //
+DELIMITER ;
